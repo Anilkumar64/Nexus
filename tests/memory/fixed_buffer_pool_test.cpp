@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -80,6 +81,78 @@ TEST(FixedBufferPool, Exhausts64SlotsAndReusesTheReturnedAddressWithoutAllocatin
         EXPECT_EQ(resource.releases, 0U);
     }
     EXPECT_EQ(resource.releases, 2U);
+}
+
+TEST(FixedBufferPool, SnapshotSeparatesReservedStorageFromLiveLoans) {
+    CountingResource resource;
+    FixedBufferPool pool({.capacity = 2, .slot_size = 1500, .alignment = 64}, resource);
+    const auto empty = pool.snapshot();
+    EXPECT_EQ(empty.reserved_bytes, 3072U);
+    EXPECT_EQ(empty.current_bytes, 0U);
+    EXPECT_EQ(empty.peak_bytes, 0U);
+    EXPECT_EQ(empty.failed_requests, 0U);
+    EXPECT_EQ(empty.outstanding_blocks, 0U);
+
+    auto* first = pool.try_borrow();
+    auto* second = pool.try_borrow();
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(pool.try_borrow(), nullptr);
+    EXPECT_EQ(pool.try_borrow(), nullptr);
+    const auto full = pool.snapshot();
+    EXPECT_EQ(full.current_bytes, 3000U);
+    EXPECT_EQ(full.peak_bytes, 3000U);
+    EXPECT_EQ(full.outstanding_blocks, 2U);
+    EXPECT_EQ(full.failed_requests, 2U);
+
+    ASSERT_TRUE(pool.release(first));
+    EXPECT_FALSE(pool.release(first));
+    const auto held = pool.snapshot();
+    EXPECT_EQ(held.reserved_bytes, 3072U);
+    EXPECT_EQ(held.current_bytes, 1500U);
+    EXPECT_EQ(held.peak_bytes, 3000U);
+    EXPECT_EQ(held.failed_requests, 2U);
+    EXPECT_EQ(held.outstanding_blocks, 1U);
+
+    ASSERT_TRUE(pool.release(second));
+    const auto returned = pool.snapshot();
+    EXPECT_EQ(returned.reserved_bytes, 3072U);
+    EXPECT_EQ(returned.current_bytes, 0U);
+    EXPECT_EQ(returned.peak_bytes, 3000U);
+    EXPECT_EQ(returned.failed_requests, 2U);
+    EXPECT_EQ(returned.outstanding_blocks, 0U);
+    EXPECT_EQ(held.outstanding_blocks, 1U);
+    EXPECT_EQ(resource.allocations, 2U);
+}
+
+// Exercise the real destructor in a child so GoogleTest can check stderr.
+void run_pool_until_shutdown(bool return_all) {
+    FixedBufferPool pool({.capacity = 3, .slot_size = 65, .alignment = 64});
+    auto* first = pool.try_borrow();
+    auto* second = pool.try_borrow();
+    auto* third = pool.try_borrow();
+    if (!pool.release(second) || (return_all && (!pool.release(first) || !pool.release(third)))) {
+        std::_Exit(EXIT_FAILURE);
+    }
+}
+
+TEST(FixedBufferPool, ShutdownReportsOnlyUnreturnedSlotIndexes) {
+    EXPECT_EXIT(
+        {
+            run_pool_until_shutdown(false);
+            std::_Exit(EXIT_SUCCESS);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS),
+        "FixedBufferPool shutdown outstanding_blocks=2 current_bytes=130 unreturned_slots=0,2\n$");
+}
+
+TEST(FixedBufferPool, ShutdownWithAllSlotsReturnedIsSilent) {
+    EXPECT_EXIT(
+        {
+            run_pool_until_shutdown(true);
+            std::_Exit(EXIT_SUCCESS);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS), "^$");
 }
 
 TEST(FixedBufferPool, InvalidReturnsLeaveBothFreeListsIntact) {

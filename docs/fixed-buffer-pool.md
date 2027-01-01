@@ -2,8 +2,8 @@
 
 Create one [pool](../include/nexus/memory/fixed_buffer_pool.hpp) per worker
 before the packet loop. That worker constructs, uses and destroys it on the
-same thread. The pool has no locking or thread checks. If you supply a
-`std::pmr::memory_resource`, it must outlive the pool.
+same thread. Borrowing, returning and reading counters require no locks.
+If you supply a `std::pmr::memory_resource`, it must outlive the pool.
 
 ```cpp
 #include <nexus/memory/fixed_buffer_pool.hpp>
@@ -32,6 +32,10 @@ or left over from earlier use. Return the original pointer exactly once,
 before the pool is destroyed. Stop using the pointer as soon as you return it.
 A stale pointer has the same address as a later loan of that slot, so the pool
 cannot distinguish them.
+
+Call `pool.snapshot()` before worker shutdown to check `outstanding_blocks`.
+If any loans remain when the pool is destroyed, it prints their zero-based
+slot indexes to standard error. See [reading memory diagnostics](allocation-stats.md).
 
 ## How the free list works
 
@@ -76,8 +80,10 @@ address again. The test repeats 128 rounds, changing which slot it returns.
 A counting resource reported two allocations during setup, zero additional
 allocations during the rounds and two releases at destruction.
 
-All 14 project tests passed three consecutive times in each of the Debug,
-ASan/UBSan and TSan builds. All five pool tests also passed in Release.
+When the pool was introduced, all 14 project tests passed three consecutive
+times in Debug, ASan/UBSan and TSan. All five original pool tests also
+passed in Release. See the [diagnostics results](allocation-stats.md) for
+the subsequent snapshot and shutdown checks.
 
 ```sh
 cmake --preset tests && cmake --build --preset tests

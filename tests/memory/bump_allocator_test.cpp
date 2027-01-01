@@ -47,6 +47,57 @@ TEST(BumpAllocator, FailedRequestsConsumeNeitherBytesNorPadding) {
     EXPECT_EQ(first[2], std::byte{0x42});
 }
 
+TEST(BumpAllocator, SnapshotRestoresLiveCountsAndKeepsHistoryAcrossBatches) {
+    BumpAllocator arena(64);
+    const auto empty = arena.snapshot();
+    EXPECT_EQ(empty.reserved_bytes, 64U);
+    EXPECT_EQ(empty.current_bytes, 0U);
+    EXPECT_EQ(empty.peak_bytes, 0U);
+    EXPECT_EQ(empty.failed_requests, 0U);
+    EXPECT_EQ(empty.outstanding_blocks, 0U);
+
+    ASSERT_NE(arena.try_allocate(3, 1), nullptr);
+    const auto outer = arena.checkpoint();
+    ASSERT_NE(arena.try_allocate(5, 8), nullptr);
+    const auto inner = arena.checkpoint();
+    ASSERT_NE(arena.try_allocate(32, 32), nullptr);
+    EXPECT_EQ(arena.try_allocate(1, 1), nullptr);
+    EXPECT_FALSE(arena.rewind(outer));
+    const auto full = arena.snapshot();
+    EXPECT_EQ(arena.used(), 64U);
+    EXPECT_EQ(full.current_bytes, 40U);
+    EXPECT_EQ(full.peak_bytes, 40U);
+    EXPECT_EQ(full.failed_requests, 1U);
+    EXPECT_EQ(full.outstanding_blocks, 3U);
+
+    ASSERT_TRUE(arena.rewind(inner));
+    EXPECT_EQ(arena.try_allocate(49, 16), nullptr); // Only 48 fit after padding.
+    EXPECT_EQ(arena.try_allocate(0, 1), nullptr);
+    EXPECT_EQ(arena.try_allocate(1, 3), nullptr);
+    const auto rewound = arena.snapshot();
+    EXPECT_EQ(arena.used(), 13U);
+    EXPECT_EQ(rewound.current_bytes, 8U);
+    EXPECT_EQ(rewound.peak_bytes, 40U);
+    EXPECT_EQ(rewound.failed_requests, 4U);
+    EXPECT_EQ(rewound.outstanding_blocks, 2U);
+    ASSERT_TRUE(arena.rewind(outer));
+    EXPECT_EQ(arena.snapshot().current_bytes, 3U);
+    EXPECT_EQ(arena.snapshot().outstanding_blocks, 1U);
+
+    arena.reset();
+    const auto reset = arena.snapshot();
+    EXPECT_EQ(reset.reserved_bytes, 64U);
+    EXPECT_EQ(reset.current_bytes, 0U);
+    EXPECT_EQ(reset.peak_bytes, 40U);
+    EXPECT_EQ(reset.failed_requests, 4U);
+    EXPECT_EQ(reset.outstanding_blocks, 0U);
+    ASSERT_NE(arena.try_allocate(1, 1), nullptr);
+    EXPECT_EQ(arena.snapshot().peak_bytes, 40U);
+    ASSERT_NE(arena.try_allocate(63, 1), nullptr);
+    EXPECT_EQ(arena.snapshot().peak_bytes, 64U);
+    EXPECT_EQ(arena.snapshot().outstanding_blocks, 2U);
+}
+
 TEST(BumpAllocator, AlignsTheActualAddressForOverAlignedRequests) {
     // Force a backing address 64 bytes past a 256-byte boundary.
     nexus::memory::AlignedBuffer bytes(320, 256);
