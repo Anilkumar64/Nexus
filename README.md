@@ -106,7 +106,9 @@ alignment, ownership and error handling. The
 invalid returns, allocation counts and shutdown diagnostics. The
 [scratch tests](tests/memory/bump_allocator_test.cpp) cover padding, exact
 capacity, failure, nested rewind and reset. Both suites check allocation
-snapshots. CMake registers each test with CTest.
+snapshots. The [packet batch tests](tests/packet_batch_test.cpp) verify
+that all four allocator benchmarks use the same live blocks and payload
+pattern. CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
 
@@ -128,6 +130,11 @@ The [allocation benchmarks](benchmarks/aligned_buffer_benchmark.cpp) compare
 the buffer with direct allocation and deallocation through the same resource.
 The [scratch benchmark](benchmarks/bump_allocator_benchmark.cpp) compares
 64 allocations and one reset with 64 direct allocations and deallocations.
+
+For a head-to-head comparison, run the [packet allocator baseline](docs/allocator-baseline.md).
+It separates pool and arena setup from steady-state throughput and uses the
+same 64-byte and 1,500-byte payloads for the pool, arena, `new`/`delete`
+and `malloc`/`free`.
 
 CTest runs only correctness tests. Timings have no pass/fail threshold.
 See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).

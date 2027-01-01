@@ -36,7 +36,9 @@ if(BUILD_TESTING)
         tests/memory/aligned_buffer_test.cpp
         tests/memory/bump_allocator_test.cpp
         tests/memory/fixed_buffer_pool_test.cpp
+        tests/packet_batch_test.cpp
     )
+    target_include_directories(nexus-tests PRIVATE benchmarks)
     target_link_libraries(nexus-tests PRIVATE nexus_core GTest::gtest_main)
     target_compile_definitions(nexus-tests PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
     include(GoogleTest)
@@ -57,6 +59,7 @@ if(NEXUS_BUILD_BENCHMARKS)
     add_executable(nexus-benchmarks
         benchmarks/version_benchmark.cpp
         benchmarks/aligned_buffer_benchmark.cpp
+        benchmarks/allocator_benchmark.cpp
         benchmarks/bump_allocator_benchmark.cpp
         benchmarks/fixed_buffer_pool_benchmark.cpp
     )
