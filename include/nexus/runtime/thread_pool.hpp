@@ -4,9 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <mutex>
+#include <stdexcept>
 #include <stop_token>
+#include <system_error>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace nexus::runtime {
@@ -16,6 +21,11 @@ class ThreadPool {
     using Job = std::move_only_function<void()>;
     using Worker = std::function<void(const std::stop_token&)>;
     using WorkerFactory = std::function<std::jthread(Worker)>;
+
+    template <class Result> struct Task {
+        Job job;
+        std::future<Result> future;
+    };
 
     struct Config {
         std::size_t worker_count{};
@@ -59,6 +69,35 @@ class ThreadPool {
         return submit(job);
     }
     [[nodiscard]] QueueStats queue_stats() const;
+
+    // Prepare once when the caller wants to keep the job and future across retries.
+    template <class Callable> [[nodiscard]] static auto make_task(Callable&& callable) {
+        using Result = std::invoke_result_t<std::decay_t<Callable>&>;
+        if constexpr (std::is_pointer_v<std::remove_cvref_t<Callable>> || requires {
+                          callable.operator bool();
+                          callable == nullptr;
+                      }) {
+            if (!callable) {
+                throw std::invalid_argument("ThreadPool needs a nonempty callable");
+            }
+        }
+        std::packaged_task<Result()> task(std::forward<Callable>(callable));
+        auto future = task.get_future();
+        return Task<Result>{Job{std::move(task)}, std::move(future)};
+    }
+
+    // Submission errors are synchronous. Only the future receives a task exception.
+    template <class Callable> [[nodiscard]] auto submit_future(Callable&& callable) {
+        auto task = make_task(std::forward<Callable>(callable));
+        const auto status = try_submit(task.job);
+        if (status != SubmitResult::accepted) {
+            const auto error = status == SubmitResult::full
+                                   ? std::errc::resource_unavailable_try_again
+                                   : std::errc::operation_canceled;
+            throw std::system_error(std::make_error_code(error), "ThreadPool rejected task");
+        }
+        return std::move(task.future);
+    }
 
     // Reject new submissions, drain accepted jobs and join. Call from outside this pool.
     void stop();

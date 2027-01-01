@@ -3,6 +3,7 @@
 #include <benchmark/benchmark.h>
 
 #include <array>
+#include <future>
 #include <semaphore>
 
 namespace {
@@ -39,6 +40,24 @@ void BM_ReuseWorkers(benchmark::State& state) {
             }
         }
         batch.wait(count);
+    }
+    state.SetItemsProcessed(state.iterations() * state.range(0));
+}
+
+void BM_WorkerFutures(benchmark::State& state) {
+    const auto count = static_cast<std::size_t>(state.range(0));
+    nexus::runtime::ThreadPool pool(count);
+    std::array<std::future<std::size_t>, 4> futures;
+    std::array<std::size_t, 4> results{};
+    for ([[maybe_unused]] auto _ : state) {
+        for (std::size_t i = 0; i < count; ++i) {
+            futures[i] = pool.submit_future([i] { return i + 1; });
+        }
+        // Give all jobs a chance to run concurrently before collecting any result.
+        for (std::size_t i = 0; i < count; ++i) {
+            results[i] = futures[i].get();
+        }
+        benchmark::DoNotOptimize(results);
     }
     state.SetItemsProcessed(state.iterations() * state.range(0));
 }
@@ -91,6 +110,7 @@ void BM_FullQueue(benchmark::State& state) {
 }
 
 BENCHMARK(BM_ReuseWorkers)->Arg(1)->Arg(4)->UseRealTime();
+BENCHMARK(BM_WorkerFutures)->Arg(1)->Arg(4)->UseRealTime();
 BENCHMARK(BM_FreshThreads)->Arg(1)->Arg(4)->UseRealTime();
 BENCHMARK(BM_FullQueue)->UseRealTime();
 

@@ -89,6 +89,10 @@ full queue or `wait_submit(job)` to wait for space. A rejected job stays
 with the caller. `stop()` wakes waiting producers, drains accepted work and
 joins the workers. See the [three-slot example](docs/thread-pool.md#bounded-submission).
 
+Use `submit_future(callable)` when the caller needs a return value or an
+exception. The [future example](docs/thread-pool.md#collect-a-result-or-exception)
+shows how to check readiness, collect a result and retry a rejected task.
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -119,7 +123,9 @@ that all four allocator benchmarks use the same live blocks and payload
 pattern. The [thread pool tests](tests/runtime/thread_pool_test.cpp) cover
 startup failure, worker reuse, exactly-once execution and shutdown. The
 [queue tests](tests/runtime/bounded_queue_test.cpp) cover capacity, job
-ownership, competing producers and wakeups.
+ownership, competing producers and wakeups. The
+[future tests](tests/runtime/task_future_test.cpp) cover timeouts, exception
+delivery, move-only values, void completion and retries.
 CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
@@ -149,7 +155,8 @@ same 64-byte and 1,500-byte payloads for the pool, arena, `new`/`delete`
 and `malloc`/`free`.
 
 The [worker benchmark](benchmarks/thread_pool_benchmark.cpp) compares
-reusing a pool with creating and joining a new thread for each job.
+reusing a pool with creating and joining a new thread for each job. It also
+measures the cost of collecting [task results](docs/thread-pool.md#cost-of-collecting-results).
 
 CTest runs only correctness tests. Timings have no pass/fail threshold.
 See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).

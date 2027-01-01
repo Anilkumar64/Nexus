@@ -42,8 +42,96 @@ eight results. The output is `1 2 3 4 5 6 7 8` even if job 7 finishes first.
    invoking that job, so other workers can take jobs at the same time.
    The worker then goes back to the queue.
 
-If a job throws, it still counts as one invocation. The worker reports
-the exception to standard error and continues without retrying the job.
+If a plain `submit()` job throws, the worker reports the exception to
+standard error and continues without retrying the job. For work submitted
+with `submit_future()`, the caller receives the exception through `get()`.
+
+## Collect a result or exception
+
+Use `submit_future()` with a callable that takes no arguments. Capture any
+inputs in the lambda. The return type determines the type of the future.
+
+```cpp
+#include <nexus/runtime/thread_pool.hpp>
+
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <future>
+#include <stdexcept>
+
+int main() {
+    using namespace std::chrono_literals;
+    nexus::runtime::ThreadPool pool(1);
+    std::array<std::future<int>, 3> results{
+        pool.submit_future([] { return 11; }),
+        pool.submit_future([]() -> int { throw std::domain_error("invalid packet"); }),
+        pool.submit_future([] { return 33; }),
+    };
+
+    for (auto& result : results) {
+        if (result.wait_for(5s) != std::future_status::ready) {
+            return 1;
+        }
+        try {
+            std::printf("%d\n", result.get());
+        } catch (const std::domain_error& error) {
+            std::puts(error.what());
+        }
+    }
+}
+```
+
+This prints `11`, `invalid packet` and `33` on separate lines. One worker
+handles all three jobs. A `std::packaged_task` holds the callable and shares
+its result with the caller's `std::future`. The queue stores the packaged
+task directly in a move-only job. If the callable throws, the packaged
+task stores the exception and the worker can take its next job immediately.
+
+- `wait_for()` reports readiness for both success and failure. A timeout
+  leaves the job running or queued. Pool destruction still waits for it.
+- Call `get()` once. It returns the value, transfers a move-only result such
+  as a `std::unique_ptr`, or rethrows the original exception. For
+  `std::future<void>`, a normal return confirms completion.
+- Collect results outside the pool when the same pool must run the work.
+  A single worker that waits on a job queued behind itself can deadlock.
+
+### Retry a task when the queue is full
+
+`submit_future()` tries to enqueue immediately. A full or stopped queue
+throws `std::system_error` at submission with `std::errc::resource_unavailable_try_again`
+or `std::errc::operation_canceled`, respectively. A null function pointer
+or empty `ThreadPool::Job` throws `std::invalid_argument` before enqueueing.
+
+The convenience call packages the callable before checking queue space,
+so it can consume moved captures even on rejection. For retryable work,
+prepare a named task once. The caller retains both its job and its original
+future if the queue rejects the first attempt.
+
+```cpp
+#include <nexus/runtime/thread_pool.hpp>
+
+#include <chrono>
+#include <future>
+#include <memory>
+
+int main() {
+    using namespace std::chrono_literals;
+    using nexus::runtime::ThreadPool;
+    using Result = ThreadPool::SubmitResult;
+    ThreadPool pool(1);
+    auto task = ThreadPool::make_task([] { return std::make_unique<int>(42); });
+    auto status = pool.try_submit(task.job);
+    if (status == Result::full) {
+        status = pool.wait_submit(task.job);
+    }
+    if (status != Result::accepted || task.future.wait_for(5s) != std::future_status::ready) {
+        return 1;
+    }
+    auto value = task.future.get();
+    return *value == 42 ? 0 : 1;
+}
+```
 
 ## Bounded submission
 
@@ -151,20 +239,53 @@ worker paused. Exactly three jobs entered the queue and 253 were rejected.
 Another test woke two waiting producers during shutdown while the only
 worker was still occupied.
 
-All 45 project tests passed in Release and three times each in Debug,
-ASan/UBSan with leak detection and TSan. The 14 runtime tests also passed
+The [future tests](../tests/runtime/task_future_test.cpp) wait up to five
+seconds for each of three jobs on one worker. They check the thread IDs,
+the two successful values and the exact exception type and message. Other
+tests cover a move-only capture and result, void work, timeout, invalid
+callables, a full queue followed by retry and a stopped pool.
+
+All 51 project tests passed in Release and three times each in Debug,
+ASan/UBSan with leak detection and TSan. The 20 runtime tests also passed
 150 shuffled Debug runs and 50 shuffled TSan runs. In a local Linux check,
 the same four worker IDs were asleep in `futex_wait_queue` before and after
 a 64-job batch. All four were gone after `stop()`.
 
 ```sh
 cmake --preset tests && cmake --build --preset tests
-ctest --preset tests -R '^(ThreadPool|BoundedQueue)\.' --timeout 30 --repeat until-fail:3
+ctest --preset tests -R '^(ThreadPool|BoundedQueue|TaskFuture)\.' --timeout 30 --repeat until-fail:3
 ```
 
 The [Linux CI guide](linux-ci.md) includes the sanitizer commands.
 
 ## Release measurements
+
+### Cost of collecting results
+
+The [benchmark](../benchmarks/thread_pool_benchmark.cpp) submits one or
+four tiny numbered jobs per round to a pool with the same number of workers.
+The existing comparison writes each number directly to an array and
+signals a semaphore. The future path packages each job, submits the whole
+round and calls `get()` on each future to fill the same array. Both paths
+wait for completion. Pool construction and shutdown are outside the timer.
+
+| Jobs per round | Array and semaphore | Packaged task and future |
+| ---: | ---: | ---: |
+| 1 | 0.497 µs (0.389–0.562) | 5.892 µs (4.948–6.592) |
+| 4 | 15.759 µs (14.619–19.764) | 14.287 µs (13.865–16.511) |
+
+These are median wall times and the range of nine randomly interleaved
+Release repetitions on an Intel Core i5-11320H with GCC 13.1 and frequency
+scaling enabled. Collecting a future added about 5.4 µs for one tiny job.
+The four-job ranges overlap. These measurements include successful result
+collection and scheduling. They exclude thrown exceptions.
+
+```sh
+cmake --preset benchmarks && cmake --build --preset benchmarks
+./build/benchmarks/nexus-benchmarks --benchmark_filter='^BM_(ReuseWorkers|WorkerFutures)/' \
+  --benchmark_repetitions=9 --benchmark_min_time=0.25s \
+  --benchmark_enable_random_interleaving=true --benchmark_display_aggregates_only=true
+```
 
 ### Cost of the queue bound
 

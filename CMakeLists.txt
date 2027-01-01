@@ -42,6 +42,7 @@ if(BUILD_TESTING)
         tests/memory/fixed_buffer_pool_test.cpp
         tests/packet_batch_test.cpp
         tests/runtime/bounded_queue_test.cpp
+        tests/runtime/task_future_test.cpp
         tests/runtime/thread_pool_test.cpp
     )
     target_include_directories(nexus-tests PRIVATE benchmarks)
