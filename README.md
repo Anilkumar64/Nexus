@@ -71,6 +71,11 @@ For equal-sized packet buffers, give each worker its own
 the slots and returns `nullptr` when all are in use. See the
 [free list example and burst measurements](docs/fixed-buffer-pool.md).
 
+For temporary data that lasts one parser batch, give the worker a
+[`BumpAllocator`](include/nexus/memory/bump_allocator.hpp). It can rewind a
+nested parsing step or reclaim the whole batch with `reset()`. See the
+[64-byte walkthrough and object lifetime rules](docs/bump-allocator.md).
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -93,7 +98,9 @@ compare the characters returned by `nexus::version()` with the version in
 `project()`. The [buffer tests](tests/memory/aligned_buffer_test.cpp) cover
 alignment, ownership and error handling. The
 [pool tests](tests/memory/fixed_buffer_pool_test.cpp) cover exhaustion, reuse,
-invalid returns and allocation counts. CMake registers each test with CTest.
+invalid returns and allocation counts. The
+[scratch tests](tests/memory/bump_allocator_test.cpp) cover padding, exact
+capacity, failure, nested rewind and reset. CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
 
@@ -113,6 +120,8 @@ compiler to keep the result available. The report shows elapsed time and
 CPU time per iteration in nanoseconds, plus the iteration count.
 The [allocation benchmarks](benchmarks/aligned_buffer_benchmark.cpp) compare
 the buffer with direct allocation and deallocation through the same resource.
+The [scratch benchmark](benchmarks/bump_allocator_benchmark.cpp) compares
+64 allocations and one reset with 64 direct allocations and deallocations.
 
 CTest runs only correctness tests. Timings have no pass/fail threshold.
 See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).
