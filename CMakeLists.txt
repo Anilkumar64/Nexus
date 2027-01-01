@@ -30,7 +30,8 @@ if(BUILD_TESTING)
     target_link_libraries(nexus-tests PRIVATE nexus_core GTest::gtest_main)
     target_compile_definitions(nexus-tests PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
     include(GoogleTest)
-    gtest_discover_tests(nexus-tests)
+    # Run discovery under the same sanitizer environment as the tests.
+    gtest_discover_tests(nexus-tests DISCOVERY_MODE PRE_TEST)
 endif()
 
 if(NEXUS_BUILD_BENCHMARKS)

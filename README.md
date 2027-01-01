@@ -132,3 +132,11 @@ The shell check verifies the layout and ignore rules. The build check uses
 Python 3.7+ and its standard library to compare VS Code tasks with the commands
 above, build both presets, check version output and exit status, rebuild
 Debug after deleting its output, and verify the missing compiler diagnostic.
+
+## Pull request checks
+
+[Linux CI](.github/workflows/ci.yml) checks C++ formatting, runs clang-tidy,
+builds Debug and Release, and runs CTest in three independent builds. The
+ordinary test run, ASan with UBSan, and TSan each report their own result.
+See [reproducing Linux CI](docs/linux-ci.md) for commands and the recorded
+failure and recovery checks.
