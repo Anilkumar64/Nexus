@@ -30,6 +30,59 @@ Each lambda copies its own `id` and writes to a different array element.
 The array outlives the pool. Once `stop()` returns, the owner can read all
 eight results. The output is `1 2 3 4 5 6 7 8` even if job 7 finishes first.
 
+## Worker CPU placement
+
+A Linux thread has an **affinity mask**, the set of logical CPUs on which
+it can run. A new worker inherits that set. By default Nexus leaves it
+unchanged, so Linux can move the worker between allowed CPUs. Pinning a
+worker narrows its set to one logical CPU. Other threads can still use it.
+
+Use `ThreadPool::allowed_cpus()` to read the calling thread's current set
+in ascending order. For example, if `taskset` restricts the process to
+CPUs 2 and 5, the first available CPU is 2. This example pins worker 0
+there and leaves worker 1 under normal Linux scheduling.
+
+```cpp
+#include <nexus/runtime/thread_pool.hpp>
+
+#include <cstdio>
+#include <optional>
+
+int main() {
+    using nexus::runtime::ThreadPool;
+    const auto cpus = ThreadPool::allowed_cpus();
+    ThreadPool pool({.worker_count = 2, .worker_cpus = {cpus.front(), std::nullopt}});
+    const auto& workers = pool.worker_placements();
+    for (std::size_t i = 0; i < workers.size(); ++i) {
+        const auto& worker = workers[i];
+        std::printf("Worker %zu started on CPU %d, allowed", i, worker.observed_cpu);
+        for (int cpu : worker.effective_cpus) {
+            std::printf(" %d", cpu);
+        }
+        std::printf(", error %d\n", worker.error.value());
+    }
+    return pool.submit_future([] { return 42; }).get() == 42 ? 0 : 1;
+}
+```
+
+- Entries in `worker_cpus` follow launch order. Missing entries and
+  `std::nullopt` keep the inherited mask. Multiple workers may share a CPU.
+  Extra entries beyond the worker count are ignored with a diagnostic.
+- Each [worker](../src/runtime/cpu_affinity.cpp) checks its own allowed
+  set before changing affinity. An invalid CPU leaves the mask intact,
+  prints the worker index and CPU to standard error and sets
+  `error` to `std::errc::invalid_argument`. The worker keeps taking jobs.
+  A failed Linux call also produces a diagnostic. A direct call to
+  `allowed_cpus()` throws `std::system_error` if Linux cannot read the set.
+- `worker_placements()` waits for every worker to finish its startup check.
+  The pool owns the report, which remains available after `stop()`.
+  `requested_cpu` is the optional input, `effective_cpus` is the mask
+  read from Linux and `observed_cpu` is a startup sample from
+  `sched_getcpu()`. An unavailable mask is empty and a failed sample is
+  `-1`. For a later observation, call `sched_getcpu()` inside a job.
+- Pinning controls where a worker runs. The shared queues still determine
+  which worker takes each job.
+
 ## How a worker gets a job
 
 1. `submit()` locks the queue, checks whether the pool is accepting work
@@ -383,20 +436,78 @@ the freed slot while the worker remains paused. With four busy workers and
 cancelled all 128 futures and ran zero queued bodies. A further race checks
 every ticket against its future and invocation count.
 
-All 60 project tests passed in Release and three times each in Debug,
-ASan/UBSan with leak detection and TSan. The 29 runtime tests also passed
+The [affinity tests](../tests/runtime/worker_affinity_test.cpp) hold one
+job on each worker so every pinned worker independently reports its CPU.
+They also test mixed placement, invalid IDs and a child pool that inherits
+a single CPU. The five tests plus the startup-failure test passed 50
+shuffled runs each in Debug and TSan on three masks (`0-7`, `2,5` and
+`6`). Valgrind found zero bytes in use at exit for the affinity tests.
+
+All 73 project tests passed in Release and three times each in Debug,
+ASan/UBSan with leak detection and TSan. The 34 runtime tests also passed
 150 shuffled Debug runs and 50 shuffled TSan runs. In an earlier local
 Linux check, the same four worker IDs were asleep in `futex_wait_queue`
 before and after a 64-job batch. All four were gone after `stop()`.
 
 ```sh
 cmake --preset tests && cmake --build --preset tests
-ctest --preset tests -R '^(ThreadPool|BoundedQueue|TaskFuture|Priority)\.' --timeout 30 --repeat until-fail:3
+ctest --preset tests -R '^(ThreadPool|BoundedQueue|TaskFuture|Priority|WorkerAffinity)\.' --timeout 30 --repeat until-fail:3
 ```
 
 The [Linux CI guide](linux-ci.md) includes the sanitizer commands.
 
 ## Release measurements
+
+### Default and pinned workers
+
+The [placement benchmark](../benchmarks/thread_pool_benchmark.cpp) uses
+up to four workers and submits one tiny numbered job per worker each
+round. Each job writes one result and signals a semaphore. The controller
+waits for all signals. A single worker may run several jobs in one round.
+Construction, affinity setup and verification happen outside the timer.
+
+`pinned:0` keeps the inherited mask. `pinned:1` assigns workers to the
+first available logical CPUs in ascending order. The benchmark checks
+each worker's mask and sampled CPU before recording a pinned result. A
+failed pin reports a benchmark error. Each individual row includes
+`allowed` and `startup` in launch order.
+
+| Allowed CPUs | Workers | Linux default, µs/round | Pinned, µs/round | Pinned startup CPUs |
+| --- | ---: | ---: | ---: | --- |
+| 0–7 | 4 | 13.916 (12.295–16.765) | 15.846 (12.105–17.790) | 0, 1, 2, 3 |
+| 2, 5 | 2 | 1.186 (0.923–1.756) | 9.800 (8.163–22.968) | 2, 5 |
+
+Each cell gives the median and range of 18 repetition averages from two
+Release runs. Each run randomly interleaved nine repetitions per mode.
+The second run reversed the order of the two CPU masks. This machine
+used an Intel Core i5-11320H, Ubuntu 22.04.5 and GCC 13.1 with CPU frequency
+scaling enabled. The controller shared the allowed CPUs with the workers.
+
+Across 18 repetitions with four workers the default startup samples
+varied every time. The pinned samples were identical. Median time rose
+13.9% with four workers and was 8.3 times as long on the two-CPU mask.
+These tiny tasks include queueing, wakeups and completion signalling.
+The results support keeping pinning optional for controlled experiments.
+
+After timing, requesting CPU 8 with CPUs 0–7 allowed printed
+`Nexus ThreadPool worker 0 requested CPU 8 outside its allowed set, keeping inherited affinity`.
+The worker retained all eight CPUs and returned 42. Requesting CPU 0
+under `taskset -c 2,5` likewise preserved CPUs 2 and 5. A separate syscall
+trace verified that default and invalid requests made no
+`sched_setaffinity` call. A simulated permission denial also preserved
+the mask and the job result.
+
+```sh
+cmake --preset benchmarks && cmake --build --preset benchmarks
+taskset --pid --cpu-list $$
+./build/benchmarks/nexus-benchmarks --benchmark_filter='^BM_WorkerPlacement/' \
+  --benchmark_min_time=0.25s --benchmark_repetitions=9 \
+  --benchmark_enable_random_interleaving=true
+./build/tests/nexus-tests --gtest_filter='WorkerAffinity.*'
+```
+
+To try a smaller set, prefix the benchmark or test executable with
+`taskset -c 2,5` after substituting CPUs allowed on your host.
 
 ### Controller start time
 
