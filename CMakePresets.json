@@ -18,10 +18,32 @@
       "displayName": "Release",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "tests",
+      "displayName": "GoogleTest (Debug)",
+      "inherits": "debug",
+      "cacheVariables": { "BUILD_TESTING": "ON" }
+    },
+    {
+      "name": "benchmarks",
+      "displayName": "Google Benchmark (Release)",
+      "inherits": "release",
+      "cacheVariables": { "NEXUS_BUILD_BENCHMARKS": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
-    { "name": "release", "configurePreset": "release" }
+    { "name": "release", "configurePreset": "release" },
+    { "name": "tests", "configurePreset": "tests", "targets": ["nexus-tests"] },
+    { "name": "benchmarks", "configurePreset": "benchmarks", "targets": ["nexus-benchmarks"] }
+  ],
+  "testPresets": [
+    {
+      "name": "tests",
+      "configurePreset": "tests",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    }
   ]
 }

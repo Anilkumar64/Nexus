@@ -59,6 +59,48 @@ explicitly, for example with `CXX=g++ cmake --preset debug`, then run
 `cmake --build --preset debug`. If Ninja is missing, install it and check
 `ninja --version` in the same terminal that runs the build.
 
+## Correctness tests and benchmarks
+
+Use **Terminal → Run Task** in VS Code or run the matching commands below.
+Each preset downloads its own pinned dependency on first use. CMake checks
+the archive against its SHA-512 digest in [CMakeLists.txt](CMakeLists.txt)
+and reuses the extracted sources in that build directory. The ordinary
+`debug` and `release` presets need neither dependency.
+
+Use GCC 13 for these examples. On the development machine Clang 14 cannot
+parse the GCC 13 standard library headers used by GoogleTest in C++23 mode.
+If needed, set `export CXX=g++` before configuring a fresh build directory.
+
+### NEXUS Tests
+
+```sh
+cmake --preset tests && cmake --build --preset tests && ctest --preset tests
+```
+
+The `tests` preset inherits Debug and builds `nexus-tests` with GoogleTest
+1.17.0. The [smoke test](tests/version_test.cpp) uses `EXPECT_STREQ` to
+compare the characters returned by `nexus::version()` with the version in
+`project()`. CMake registers the test with CTest. An assertion failure or
+an empty test list makes this CTest command return a nonzero exit code.
+
+After editing C++ files, rebuild with `cmake --build --preset tests` before
+running `ctest --preset tests`. CTest runs the last compiled binary.
+
+### NEXUS Benchmarks
+
+```sh
+cmake --preset benchmarks && cmake --build --preset benchmarks && ./build/benchmarks/nexus-benchmarks
+```
+
+The `benchmarks` preset inherits Release and builds a separate executable
+with Google Benchmark 1.9.5. The [benchmark](benchmarks/version_benchmark.cpp)
+calls `nexus::version()` once per iteration. `DoNotOptimize` tells the
+compiler to keep the result available. The report shows elapsed time and
+CPU time per iteration in nanoseconds, plus the iteration count.
+
+CTest runs only correctness tests. Timings have no pass/fail threshold.
+See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).
+
 ## Where files belong
 
 | Directory | Contents |
@@ -75,7 +117,7 @@ explicitly, for example with `CXX=g++ cmake --preset debug`, then run
 Git tracks files, so empty directories contain a `.gitkeep` placeholder.
 Remove it when you add the first real file to that directory.
 
-## Automated checks
+## Repository and application build checks
 
 Keep local build output in `build/` and runtime logs in `logs/`. Both checks
 use Git to clone the current **committed** branch into a temporary directory.
