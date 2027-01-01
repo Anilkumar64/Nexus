@@ -59,7 +59,39 @@ void BM_FreshThreads(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * state.range(0));
 }
 
+void BM_FullQueue(benchmark::State& state) {
+    using nexus::runtime::ThreadPool;
+    std::binary_semaphore running(0);
+    std::binary_semaphore resume(0);
+    ThreadPool pool({.worker_count = 1, .queue_capacity = 3});
+    if (!pool.submit([&] {
+            running.release();
+            resume.acquire();
+        })) {
+        state.SkipWithError("Could not pause the worker");
+        return;
+    }
+    running.acquire();
+    for (int i = 0; i < 3; ++i) {
+        if (!pool.submit([] {})) {
+            resume.release();
+            state.SkipWithError("Could not fill three slots");
+            return;
+        }
+    }
+
+    ThreadPool::Job job = [] {};
+    for ([[maybe_unused]] auto _ : state) {
+        if (pool.try_submit(job) != ThreadPool::SubmitResult::full || !job) {
+            state.SkipWithError("Full queue did not preserve the caller's job");
+            break;
+        }
+    }
+    resume.release();
+}
+
 BENCHMARK(BM_ReuseWorkers)->Arg(1)->Arg(4)->UseRealTime();
 BENCHMARK(BM_FreshThreads)->Arg(1)->Arg(4)->UseRealTime();
+BENCHMARK(BM_FullQueue)->UseRealTime();
 
 } // namespace
