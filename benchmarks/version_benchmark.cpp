@@ -3,7 +3,7 @@
 #include <benchmark/benchmark.h>
 
 static void BM_Version(benchmark::State& state) {
-    for (auto _ : state) {
+    for ([[maybe_unused]] auto _ : state) {
         const char* result = nexus::version();
         benchmark::DoNotOptimize(result);
     }

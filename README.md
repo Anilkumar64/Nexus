@@ -5,8 +5,9 @@ NEXUS Core is the C++23 and Linux foundation for the NEXUS networking engine.
 ## Build and run
 
 Use Linux with CMake 3.22 or newer, Ninja and a compiler with C++23 mode.
-The initial build was tested with GCC 13.1 and Clang 14. Run these commands from the
-repository root.
+The examples and CI use GCC 13. Clang 14 on the development machine needs
+compatible standard library headers, such as libstdc++ 12, to compile
+`<memory_resource>`. Run these commands from the repository root.
 
 ### Debug
 
@@ -59,6 +60,12 @@ explicitly, for example with `CXX=g++ cmake --preset debug`, then run
 `cmake --build --preset debug`. If Ninja is missing, install it and check
 `ninja --version` in the same terminal that runs the build.
 
+## Aligned storage
+
+[`nexus::memory::AlignedBuffer`](include/nexus/memory/aligned_buffer.hpp)
+owns raw storage with a requested byte alignment. See the
+[ownership example, error rules and measurements](docs/aligned-buffer.md).
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -67,8 +74,6 @@ the archive against its SHA-512 digest in [CMakeLists.txt](CMakeLists.txt)
 and reuses the extracted sources in that build directory. The ordinary
 `debug` and `release` presets need neither dependency.
 
-Use GCC 13 for these examples. On the development machine Clang 14 cannot
-parse the GCC 13 standard library headers used by GoogleTest in C++23 mode.
 If needed, set `export CXX=g++` before configuring a fresh build directory.
 
 ### NEXUS Tests
@@ -80,8 +85,10 @@ cmake --preset tests && cmake --build --preset tests && ctest --preset tests
 The `tests` preset inherits Debug and builds `nexus-tests` with GoogleTest
 1.17.0. The [smoke test](tests/version_test.cpp) uses `EXPECT_STREQ` to
 compare the characters returned by `nexus::version()` with the version in
-`project()`. CMake registers the test with CTest. An assertion failure or
-an empty test list makes this CTest command return a nonzero exit code.
+`project()`. The [buffer tests](tests/memory/aligned_buffer_test.cpp) cover
+alignment, ownership and error handling. CMake registers each test with
+CTest. An assertion failure or an empty test list makes this CTest command
+return a nonzero exit code.
 
 After editing C++ files, rebuild with `cmake --build --preset tests` before
 running `ctest --preset tests`. CTest runs the last compiled binary.
@@ -97,6 +104,8 @@ with Google Benchmark 1.9.5. The [benchmark](benchmarks/version_benchmark.cpp)
 calls `nexus::version()` once per iteration. `DoNotOptimize` tells the
 compiler to keep the result available. The report shows elapsed time and
 CPU time per iteration in nanoseconds, plus the iteration count.
+The [allocation benchmarks](benchmarks/aligned_buffer_benchmark.cpp) compare
+the buffer with direct allocation and deallocation through the same resource.
 
 CTest runs only correctness tests. Timings have no pass/fail threshold.
 See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).
@@ -132,3 +141,11 @@ The shell check verifies the layout and ignore rules. The build check uses
 Python 3.7+ and its standard library to compare VS Code tasks with the commands
 above, build both presets, check version output and exit status, rebuild
 Debug after deleting its output, and verify the missing compiler diagnostic.
+
+## Pull request checks
+
+[Linux CI](.github/workflows/ci.yml) checks C++ formatting, runs clang-tidy,
+builds Debug and Release, and runs CTest in three independent builds. The
+ordinary test run, ASan with UBSan, and TSan each report their own result.
+See [reproducing Linux CI](docs/linux-ci.md) for commands and the recorded
+failure and recovery checks.

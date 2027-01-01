@@ -1,0 +1,82 @@
+name: Linux CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CXX: g++-13
+
+jobs:
+  format:
+    name: C++ formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check tracked C++ sources and headers
+        run: |
+          git ls-files -z -- '*.cpp' '*.cc' '*.cxx' '*.hpp' '*.h' '*.hh' '*.hxx' |
+            xargs -0 -r clang-format-18 --dry-run --Werror
+
+  tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate compile commands for the app, tests and benchmarks
+        run: |
+          cmake --preset tests -B build/tidy \
+            -DNEXUS_BUILD_BENCHMARKS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Analyze tracked C++ sources
+        run: |
+          git ls-files -z -- '*.cpp' '*.cc' '*.cxx' |
+            xargs -0 -r clang-tidy-18 -p build/tidy --quiet
+
+  build:
+    name: Debug and Release builds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify checkout and ignored files
+        run: ./scripts/check-checkout.sh
+      - name: Build both presets and verify the application
+        run: python3 tests/check_builds.py
+
+  ctest:
+    name: CTest (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [tests, asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Run CTest
+        run: |
+          if [[ "${{ matrix.preset }}" == tests ]]; then
+            ctest --preset tests
+          else
+            # Avoid collisions with GCC's sanitizer shadow memory on high-entropy kernels.
+            setarch "$(uname -m)" --addr-no-randomize ctest --preset ${{ matrix.preset }}
+          fi
