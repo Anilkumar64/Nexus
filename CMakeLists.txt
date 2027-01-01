@@ -5,7 +5,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(nexus_core STATIC src/version.cpp)
+add_library(nexus_core STATIC
+    src/version.cpp
+    src/memory/aligned_buffer.cpp
+)
 target_include_directories(nexus_core PUBLIC include)
 target_compile_definitions(nexus_core PRIVATE NEXUS_VERSION="${PROJECT_VERSION}")
 
@@ -26,7 +29,10 @@ if(BUILD_TESTING)
     )
     FetchContent_MakeAvailable(googletest)
 
-    add_executable(nexus-tests tests/version_test.cpp)
+    add_executable(nexus-tests
+        tests/version_test.cpp
+        tests/memory/aligned_buffer_test.cpp
+    )
     target_link_libraries(nexus-tests PRIVATE nexus_core GTest::gtest_main)
     target_compile_definitions(nexus-tests PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}")
     include(GoogleTest)
@@ -44,6 +50,9 @@ if(NEXUS_BUILD_BENCHMARKS)
     )
     FetchContent_MakeAvailable(benchmark)
 
-    add_executable(nexus-benchmarks benchmarks/version_benchmark.cpp)
+    add_executable(nexus-benchmarks
+        benchmarks/version_benchmark.cpp
+        benchmarks/aligned_buffer_benchmark.cpp
+    )
     target_link_libraries(nexus-benchmarks PRIVATE nexus_core benchmark::benchmark_main)
 endif()
