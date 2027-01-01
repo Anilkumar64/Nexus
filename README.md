@@ -4,10 +4,9 @@ NEXUS Core is the C++23 and Linux foundation for the NEXUS networking engine.
 
 ## Build and run
 
-Use Linux with CMake 3.22 or newer, Ninja and a compiler with C++23 mode.
-The examples and CI use GCC 13. Clang 14 on the development machine needs
-compatible standard library headers, such as libstdc++ 12, to compile
-`<memory_resource>`. Run these commands from the repository root.
+Use Linux with CMake 3.22 or newer, Ninja and a C++23 toolchain that provides
+`std::jthread` and `std::move_only_function`. The examples and CI use GCC 13.
+Run these commands from the repository root.
 
 ### Debug
 
@@ -81,6 +80,13 @@ reserved space with live payload bytes, peak bytes, failed requests and
 outstanding blocks. See [reading memory diagnostics](docs/allocation-stats.md)
 for a worked example and the pool's shutdown report.
 
+## Worker threads
+
+[`nexus::runtime::ThreadPool`](include/nexus/runtime/thread_pool.hpp) starts
+a fixed number of workers. They sleep when the queue is empty. `stop()`
+rejects new jobs, finishes accepted work and joins every worker. See the
+[numbered job example and shutdown walkthrough](docs/thread-pool.md).
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -108,7 +114,9 @@ invalid returns, allocation counts and shutdown diagnostics. The
 capacity, failure, nested rewind and reset. Both suites check allocation
 snapshots. The [packet batch tests](tests/packet_batch_test.cpp) verify
 that all four allocator benchmarks use the same live blocks and payload
-pattern. CMake registers each test with CTest.
+pattern. The [thread pool tests](tests/runtime/thread_pool_test.cpp) cover
+startup failure, worker reuse, exactly-once execution and shutdown.
+CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
 
@@ -135,6 +143,9 @@ For a head-to-head comparison, run the [packet allocator baseline](docs/allocato
 It separates pool and arena setup from steady-state throughput and uses the
 same 64-byte and 1,500-byte payloads for the pool, arena, `new`/`delete`
 and `malloc`/`free`.
+
+The [worker benchmark](benchmarks/thread_pool_benchmark.cpp) compares
+reusing a pool with creating and joining a new thread for each job.
 
 CTest runs only correctness tests. Timings have no pass/fail threshold.
 See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).

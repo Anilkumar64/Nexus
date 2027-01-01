@@ -5,13 +5,17 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(Threads REQUIRED)
+
 add_library(nexus_core STATIC
     src/version.cpp
     src/memory/aligned_buffer.cpp
     src/memory/bump_allocator.cpp
     src/memory/fixed_buffer_pool.cpp
+    src/runtime/thread_pool.cpp
 )
 target_include_directories(nexus_core PUBLIC include)
+target_link_libraries(nexus_core PUBLIC Threads::Threads)
 target_compile_definitions(nexus_core PRIVATE NEXUS_VERSION="${PROJECT_VERSION}")
 
 add_executable(nexus-core apps/main.cpp)
@@ -37,6 +41,7 @@ if(BUILD_TESTING)
         tests/memory/bump_allocator_test.cpp
         tests/memory/fixed_buffer_pool_test.cpp
         tests/packet_batch_test.cpp
+        tests/runtime/thread_pool_test.cpp
     )
     target_include_directories(nexus-tests PRIVATE benchmarks)
     target_link_libraries(nexus-tests PRIVATE nexus_core GTest::gtest_main)
@@ -62,6 +67,7 @@ if(NEXUS_BUILD_BENCHMARKS)
         benchmarks/allocator_benchmark.cpp
         benchmarks/bump_allocator_benchmark.cpp
         benchmarks/fixed_buffer_pool_benchmark.cpp
+        benchmarks/thread_pool_benchmark.cpp
     )
     target_link_libraries(nexus-benchmarks PRIVATE nexus_core benchmark::benchmark_main)
 endif()
