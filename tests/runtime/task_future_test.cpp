@@ -50,15 +50,19 @@ TEST(TaskFuture, OnlyTheMiddleFutureRethrowsAndTheSameWorkerContinues) {
 }
 
 TEST(TaskFuture, MoveOnlyCaptureAndResultSurvivePoolDestruction) {
+    auto input = std::make_unique<int>(42);
+    const auto* original = input.get();
     std::future<std::unique_ptr<int>> result;
     {
         ThreadPool pool(1);
-        result = pool.submit_future(
-            [value = std::make_unique<int>(42)]() mutable { return std::move(value); });
+        result =
+            pool.submit_future([value = std::move(input)]() mutable { return std::move(value); });
+        EXPECT_EQ(input, nullptr);
     }
     ASSERT_EQ(result.wait_for(5s), std::future_status::ready);
     auto value = result.get();
     ASSERT_NE(value, nullptr);
+    EXPECT_EQ(value.get(), original);
     EXPECT_EQ(*value, 42);
     EXPECT_FALSE(result.valid());
 }

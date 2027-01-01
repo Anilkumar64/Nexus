@@ -1,3 +1,5 @@
+#include "worker_gate.hpp"
+
 #include <nexus/runtime/thread_pool.hpp>
 
 #include <gtest/gtest.h>
@@ -17,27 +19,8 @@ using nexus::runtime::ThreadPool;
 using Result = ThreadPool::SubmitResult;
 using namespace std::chrono_literals;
 
-// A running job holds the only worker while the test controls queue occupancy.
-struct Gate {
-    std::binary_semaphore entered{0};
-    std::binary_semaphore resume{0};
-
-    void pause() {
-        entered.release();
-        EXPECT_TRUE(resume.try_acquire_for(10s));
-    }
-};
-
-bool wait_for_producers(const ThreadPool& pool, std::size_t count) {
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (pool.queue_stats().waiting_producers != count) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            return false;
-        }
-        std::this_thread::yield();
-    }
-    return true;
-}
+using nexus::runtime::test::Gate;
+using nexus::runtime::test::wait_for_producers;
 
 TEST(BoundedQueue, RejectsZeroCapacityAndDistinguishesEmptyFromStopped) {
     EXPECT_THROW(ThreadPool({.worker_count = 1, .queue_capacity = 0}), std::invalid_argument);
