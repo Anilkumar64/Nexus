@@ -1,3 +1,5 @@
+#include "batch_cleanup.hpp"
+
 #include <nexus/memory/fixed_buffer_pool.hpp>
 
 #include <benchmark/benchmark.h>
@@ -29,16 +31,13 @@ void BM_PoolBurst(benchmark::State& state) {
 }
 
 void BM_DirectResourceBurst(benchmark::State& state) {
+    constexpr std::array<nexus::benchmarks::ResourceRequest, 1> requests{
+        {{packet_size, alignment}}};
     auto* resource = std::pmr::new_delete_resource();
     std::array<void*, capacity> slots{};
     for ([[maybe_unused]] auto _ : state) {
-        for (auto& slot : slots) {
-            slot = resource->allocate(packet_size, alignment);
-        }
-        benchmark::DoNotOptimize(slots);
-        for (auto* slot : slots) {
-            resource->deallocate(slot, packet_size, alignment);
-        }
+        nexus::benchmarks::run_resource_batch(*resource, slots, requests,
+                                              [](auto& live) { benchmark::DoNotOptimize(live); });
     }
 }
 

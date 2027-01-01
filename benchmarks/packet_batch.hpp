@@ -1,5 +1,7 @@
 #pragma once
 
+#include "batch_cleanup.hpp"
+
 #include <nexus/memory/bump_allocator.hpp>
 #include <nexus/memory/fixed_buffer_pool.hpp>
 
@@ -27,7 +29,7 @@ struct Pool {
         return storage.try_borrow();
     }
 
-    bool reclaim(LiveBlocks blocks) {
+    bool reclaim(LiveBlocks blocks) noexcept {
         bool success = true;
         for (auto* block : blocks) {
             success &= storage.release(block);
@@ -45,7 +47,7 @@ struct Arena {
         return storage.try_allocate(bytes, alignment);
     }
 
-    bool reclaim(LiveBlocks) {
+    bool reclaim(LiveBlocks) noexcept {
         storage.reset();
         return true;
     }
@@ -58,7 +60,7 @@ struct NewDelete {
         return static_cast<std::byte*>(::operator new(bytes, std::nothrow));
     }
 
-    bool reclaim(LiveBlocks blocks) const {
+    bool reclaim(LiveBlocks blocks) const noexcept {
         for (auto* block : blocks) {
             ::operator delete(block);
         }
@@ -73,7 +75,7 @@ struct MallocFree {
         return static_cast<std::byte*>(std::malloc(bytes));
     }
 
-    bool reclaim(LiveBlocks blocks) const {
+    bool reclaim(LiveBlocks blocks) const noexcept {
         for (auto* block : blocks) {
             std::free(block);
         }
@@ -85,12 +87,15 @@ struct MallocFree {
 // compiler barrier at the same point where correctness tests inspect the bytes.
 template <class Allocator, class Inspect> bool run_batch(Allocator& allocator, Inspect inspect) {
     Blocks blocks;
-    for (std::size_t i = 0; i < blocks.size(); ++i) {
-        blocks[i] = allocator.acquire();
-        if (blocks[i] == nullptr) {
-            allocator.reclaim(LiveBlocks{blocks}.first(i));
+    BatchCleanup cleanup([&](std::size_t count) noexcept {
+        return allocator.reclaim(LiveBlocks{blocks}.first(count));
+    });
+    for (auto& block : blocks) {
+        block = allocator.acquire();
+        if (block == nullptr) {
             return false;
         }
+        cleanup.acquired();
     }
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         std::memset(blocks[i], static_cast<int>(i + 1), allocator.bytes);
@@ -103,7 +108,7 @@ template <class Allocator, class Inspect> bool run_batch(Allocator& allocator, I
         checksum += std::to_integer<unsigned>(block[allocator.bytes - 1]);
     }
     // Twice the sum of 1 through batch_size. Always reclaim, even on mismatch.
-    return allocator.reclaim(blocks) && checksum == batch_size * (batch_size + 1);
+    return cleanup.finish() && checksum == batch_size * (batch_size + 1);
 }
 
 } // namespace nexus::benchmarks

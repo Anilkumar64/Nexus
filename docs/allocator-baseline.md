@@ -78,8 +78,73 @@ The [CTest checks](../tests/packet_batch_test.cpp) inspect every byte and
 alignment while all blocks are live, repeat three batches per size and
 allocator, and verify the pool and arena return to zero outstanding blocks.
 They also force exhaustion partway through a batch and corrupt a checksum.
-All 31 project tests passed in Release and three times each in Debug,
-ASan/UBSan with leak detection and TSan. Timing has no pass threshold.
+Timing has no pass threshold.
+
+## Cleanup after exceptions
+
+The [batch guard](../benchmarks/batch_cleanup.hpp) counts a block only
+after its pointer is stored. If allocation five throws, the destructor
+releases slots zero through three, using each request's original size and
+alignment. This also works when an inspector throws after all 64 blocks
+are live. The exception continues to the caller.
+
+On the normal packet path, `finish()` clears the count and returns the
+allocator's cleanup result. A failed return still fails the benchmark.
+The destructor sees zero and skips a second release.
+
+The [resource tests](../tests/resource_batch_test.cpp) fail requests 1,
+5 and 64 and check each returned address, size and alignment. The
+[packet tests](../tests/packet_batch_test.cpp) throw during inspection
+and immediately reuse the allocator. Replaying the original failures
+under Valgrind Memcheck and LeakSanitizer gave these results per run.
+
+| Injected failure | Bytes lost before | Bytes lost after |
+| --- | ---: | ---: |
+| Inspection of 64 × 1,500 B with `new` | 96,000 | 0 |
+| Same inspection with `malloc` | 96,000 | 0 |
+| Fifth allocation in `BM_DirectScratchBatch` | 56 | 0 |
+| Fifth allocation in `BM_DirectResourceBurst` | 6,000 | 0 |
+
+The pool and arena previously held 64 outstanding blocks after the
+inspection exception. Both now report zero immediately after the catch.
+All 68 tests passed in Release and three times each in Debug, ASan/UBSan
+with leak detection and TSan.
+
+```sh
+cmake --preset asan-ubsan && cmake --build --preset asan-ubsan
+setarch "$(uname -m)" --addr-no-randomize ctest --preset asan-ubsan -R 'PacketBatch|ResourceBatch'
+```
+
+### Cost of exception-safe cleanup
+
+Nine paired Release runs alternated which executable ran first, the
+original build (`04b81f4`) or the fix. Both ran on logical CPU 2 of the
+same i5-11320H using GCC 13.1. These are successful batches of 64 blocks.
+The table shows median elapsed nanoseconds per batch and the range of
+the nine repetition averages. These measurements exclude injected failures.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Pool, 64 B | 478 (446–675) | 438 (417–544) |
+| Pool, 1,500 B | 1,618 (1,493–1,770) | 1,575 (1,465–1,854) |
+| Arena, 64 B | 437 (420–510) | 437 (420–548) |
+| Arena, 1,500 B | 1,805 (1,780–1,868) | 1,810 (1,770–2,165) |
+| `new`, 64 B | 973 (931–1,253) | 976 (936–1,039) |
+| `new`, 1,500 B | 3,247 (3,145–4,022) | 3,223 (3,160–3,342) |
+| `malloc`, 64 B | 829 (791–1,071) | 836 (817–865) |
+| `malloc`, 1,500 B | 3,087 (2,995–3,825) | 3,117 (2,961–3,346) |
+| Direct scratch batch | 1,412 (1,362–1,511) | 1,435 (1,385–1,565) |
+| Direct packet burst | 5,923 (5,609–6,646) | 5,917 (5,603–6,876) |
+
+The largest median slowdown was 1.7% for the direct scratch batch.
+All ten ranges overlap. Use the following filter on each Release build
+to repeat one side of a pair.
+
+```sh
+taskset --cpu-list 2 ./build/benchmarks/nexus-benchmarks \
+  --benchmark_filter='^BM_(PacketBatch<|DirectScratchBatch$|DirectResourceBurst$)' \
+  --benchmark_min_time=0.25s
+```
 
 ## Reproduce the run
 
