@@ -12,6 +12,7 @@ add_library(nexus_core STATIC
     src/memory/aligned_buffer.cpp
     src/memory/bump_allocator.cpp
     src/memory/fixed_buffer_pool.cpp
+    src/runtime/cpu_affinity.cpp
     src/runtime/thread_pool.cpp
 )
 target_include_directories(nexus_core PUBLIC include)
@@ -46,6 +47,7 @@ if(BUILD_TESTING)
         tests/runtime/priority_test.cpp
         tests/runtime/task_future_test.cpp
         tests/runtime/thread_pool_test.cpp
+        tests/runtime/worker_affinity_test.cpp
     )
     target_include_directories(nexus-tests PRIVATE benchmarks)
     target_link_libraries(nexus-tests PRIVATE nexus_core GTest::gtest_main)

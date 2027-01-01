@@ -15,6 +15,16 @@ thread_local const ThreadPool* current_pool = nullptr;
 // without ever matching a different pool's slot.
 std::atomic<std::uint64_t> next_id{1};
 
+std::ptrdiff_t checked_worker_count(std::size_t count) {
+    if (count == 0) {
+        throw std::invalid_argument("ThreadPool needs at least one worker");
+    }
+    if (std::cmp_greater(count, std::latch::max())) {
+        throw std::length_error("ThreadPool worker count exceeds the startup latch limit");
+    }
+    return static_cast<std::ptrdiff_t>(count);
+}
+
 } // namespace
 
 std::jthread ThreadPool::launch_worker(Worker worker) {
@@ -24,11 +34,9 @@ std::jthread ThreadPool::launch_worker(Worker worker) {
 ThreadPool::ThreadPool(std::size_t worker_count, const WorkerFactory& launch)
     : ThreadPool(Config{.worker_count = worker_count}, launch) {}
 
-ThreadPool::ThreadPool(Config config, const WorkerFactory& launch)
-    : urgent_burst_(config.urgent_burst) {
-    if (config.worker_count == 0) {
-        throw std::invalid_argument("ThreadPool needs at least one worker");
-    }
+ThreadPool::ThreadPool(const Config& config, const WorkerFactory& launch)
+    : urgent_burst_(config.urgent_burst),
+      placement_ready_(checked_worker_count(config.worker_count)) {
     if (config.queue_capacity == 0) {
         throw std::invalid_argument("ThreadPool needs at least one queue slot");
     }
@@ -39,9 +47,21 @@ ThreadPool::ThreadPool(Config config, const WorkerFactory& launch)
     for (auto& slot : slots_) {
         free_.push(slot);
     }
+    if (config.worker_cpus.size() > config.worker_count) {
+        std::fprintf(stderr, "Nexus ThreadPool ignoring CPU entries beyond %zu workers\n",
+                     config.worker_count);
+    }
+    placements_.resize(config.worker_count);
     workers_.reserve(config.worker_count);
     for (std::size_t i = 0; i < config.worker_count; ++i) {
-        workers_.push_back(launch([this](const std::stop_token& token) { run(token); }));
+        if (i < config.worker_cpus.size()) {
+            placements_[i].requested_cpu = config.worker_cpus[i];
+        }
+        workers_.push_back(launch([this, i](const std::stop_token& token) {
+            configure_placement(i);
+            placement_ready_.count_down();
+            run(token);
+        }));
         if (!workers_.back().joinable()) {
             throw std::runtime_error("ThreadPool launcher returned an empty thread");
         }

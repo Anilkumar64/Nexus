@@ -98,6 +98,10 @@ job. By default, workers take at most three urgent jobs in a row while
 routine work waits. See [priority and cancellation](docs/thread-pool.md#priority-and-cancellation)
 for per-task tickets, stop tokens and shutdown options.
 
+Linux schedules workers freely within their inherited CPU set by default.
+For controlled measurements, use [worker CPU placement](docs/thread-pool.md#worker-cpu-placement)
+to pin selected workers and check where they started.
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -134,7 +138,9 @@ ownership, competing producers and wakeups. The
 [future tests](tests/runtime/task_future_test.cpp) cover timeouts, exception
 delivery, move-only values, void completion and retries. The
 [priority tests](tests/runtime/priority_test.cpp) check FIFO order, routine
-progress, cancellation races and shutdown with a full queue.
+progress, cancellation races and shutdown with a full queue. The
+[affinity tests](tests/runtime/worker_affinity_test.cpp) check CPU selection,
+inherited limits and recovery from invalid requests.
 CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.

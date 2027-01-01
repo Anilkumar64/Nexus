@@ -7,9 +7,12 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <latch>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -111,6 +114,15 @@ class ThreadPool {
         std::size_t worker_count{};
         std::size_t queue_capacity = 1024;
         std::size_t urgent_burst = 3;
+        // Indexed by launch order. Missing entries and nullopt leave scheduling to Linux.
+        std::vector<std::optional<int>> worker_cpus{};
+    };
+
+    struct WorkerPlacement {
+        std::optional<int> requested_cpu;
+        std::vector<int> effective_cpus;
+        int observed_cpu = -1;
+        std::error_code error;
     };
 
     enum class SubmitResult : std::uint8_t { accepted, full, stopped, empty_job };
@@ -124,13 +136,21 @@ class ThreadPool {
 
     // A custom launcher must run the worker with its jthread's stop token or throw.
     explicit ThreadPool(std::size_t worker_count, const WorkerFactory& launch = launch_worker);
-    explicit ThreadPool(Config config, const WorkerFactory& launch = launch_worker);
+    explicit ThreadPool(const Config& config, const WorkerFactory& launch = launch_worker);
     ~ThreadPool();
 
     ThreadPool(const ThreadPool&) = delete;
     ThreadPool& operator=(const ThreadPool&) = delete;
     ThreadPool(ThreadPool&&) = delete;
     ThreadPool& operator=(ThreadPool&&) = delete;
+
+    // Logical CPU IDs in the calling thread's current Linux affinity mask.
+    [[nodiscard]] static std::vector<int> allowed_cpus();
+    // Wait for all workers to sample their startup CPU before returning the report.
+    [[nodiscard]] const std::vector<WorkerPlacement>& worker_placements() const {
+        placement_ready_.wait();
+        return placements_;
+    }
 
     // Only acceptance takes ownership. Keep a named Job to retry after rejection.
     [[nodiscard]] SubmitResult try_submit(Job& job, Priority priority = Priority::routine) {
@@ -222,6 +242,7 @@ class ThreadPool {
     Queue& queue(Priority priority);
     Queue& next_queue();
     void take(Queue& queue, Slot& slot, Job& job);
+    void configure_placement(std::size_t index) noexcept;
     void run(const std::stop_token& token);
     void close_and_join(StopMode mode);
 
@@ -242,6 +263,8 @@ class ThreadPool {
     bool accepting_ = true;
     std::stop_source task_stop_;
     std::once_flag stopped_;
+    std::vector<WorkerPlacement> placements_;
+    std::latch placement_ready_;
     // Destroy first on partial startup so the queue and condition variable outlive every join.
     std::vector<std::jthread> workers_;
 };
