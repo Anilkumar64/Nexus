@@ -125,7 +125,9 @@ invalid returns, allocation counts and shutdown diagnostics. The
 capacity, failure, nested rewind and reset. Both suites check allocation
 snapshots. The [packet batch tests](tests/packet_batch_test.cpp) verify
 that all four allocator benchmarks use the same live blocks and payload
-pattern. The [thread pool tests](tests/runtime/thread_pool_test.cpp) cover
+pattern. They also cover [cleanup after exceptions](docs/allocator-baseline.md#cleanup-after-exceptions)
+alongside the [resource batch tests](tests/resource_batch_test.cpp).
+The [thread pool tests](tests/runtime/thread_pool_test.cpp) cover
 startup failure, worker reuse, exactly-once execution and shutdown. The
 [queue tests](tests/runtime/bounded_queue_test.cpp) cover capacity, job
 ownership, competing producers and wakeups. The

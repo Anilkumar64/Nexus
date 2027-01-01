@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 
 namespace nexus::benchmarks {
 namespace {
@@ -53,6 +54,41 @@ TYPED_TEST(PacketBatchTest, HoldsAndTouchesTheSamePayloads) {
     for (const auto bytes : block_sizes) {
         check_batches<TypeParam>(bytes);
     }
+}
+
+TYPED_TEST(PacketBatchTest, ThrowingInspectorReclaimsTheBatchAndAllowsReuse) {
+    // Count releases even for the heap paths that have no allocation snapshot.
+    struct Tracked : TypeParam {
+        std::size_t returned = 0;
+        bool reclaim(LiveBlocks blocks) noexcept {
+            returned += blocks.size();
+            return TypeParam::reclaim(blocks);
+        }
+    };
+    Tracked allocator{{1500}};
+    const auto fail = [](const Blocks&) { throw std::runtime_error("inspection failed"); };
+    EXPECT_THROW(run_batch(allocator, fail), std::runtime_error);
+    EXPECT_EQ(allocator.returned, batch_size);
+    if constexpr (requires { allocator.storage.snapshot(); }) {
+        EXPECT_EQ(allocator.storage.snapshot().outstanding_blocks, 0U);
+        EXPECT_EQ(allocator.storage.snapshot().current_bytes, 0U);
+    }
+    EXPECT_TRUE(run_batch(allocator, [](const Blocks&) {}));
+    EXPECT_EQ(allocator.returned, 2 * batch_size);
+}
+
+TEST(PacketBatch, FailedReclamationIsReportedWithoutRetryingIt) {
+    struct FailingReturn : NewDelete {
+        std::size_t calls = 0;
+        bool reclaim(LiveBlocks blocks) noexcept {
+            ++calls;
+            NewDelete::reclaim(blocks);
+            return false;
+        }
+    };
+    FailingReturn allocator{{64}};
+    EXPECT_FALSE(run_batch(allocator, [](const Blocks&) {}));
+    EXPECT_EQ(allocator.calls, 1U);
 }
 
 TEST(PacketBatch, ExhaustionReturnsThePartialBatchWithoutTouchingIt) {

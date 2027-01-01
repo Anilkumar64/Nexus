@@ -41,6 +41,7 @@ if(BUILD_TESTING)
         tests/memory/bump_allocator_test.cpp
         tests/memory/fixed_buffer_pool_test.cpp
         tests/packet_batch_test.cpp
+        tests/resource_batch_test.cpp
         tests/runtime/bounded_queue_test.cpp
         tests/runtime/priority_test.cpp
         tests/runtime/task_future_test.cpp
