@@ -3,8 +3,10 @@
 #include <benchmark/benchmark.h>
 
 #include <array>
+#include <chrono>
 #include <future>
 #include <semaphore>
+#include <utility>
 
 namespace {
 
@@ -109,9 +111,52 @@ void BM_FullQueue(benchmark::State& state) {
     resume.release();
 }
 
+// Time only the delay from releasing a busy worker until the controller job starts.
+void BM_ControllerStart(benchmark::State& state) {
+    using nexus::runtime::ThreadPool;
+    using Clock = std::chrono::steady_clock;
+    const bool urgent = state.range(0) == 1;
+    const auto priority = urgent ? ThreadPool::Priority::urgent : ThreadPool::Priority::routine;
+    constexpr int backlog = 32;
+    std::binary_semaphore entered(0);
+    std::binary_semaphore resume(0);
+    int completed = 0;
+    ThreadPool pool(1);
+    for ([[maybe_unused]] auto _ : state) {
+        completed = 0;
+        if (!pool.submit([&] {
+                entered.release();
+                resume.acquire();
+            })) {
+            state.SkipWithError("Could not pause the worker");
+            return;
+        }
+        entered.acquire();
+        for (int i = 0; i < backlog; ++i) {
+            if (!pool.submit([&] { ++completed; })) {
+                resume.release();
+                state.SkipWithError("Could not queue the routine backlog");
+                return;
+            }
+        }
+        auto controller =
+            pool.submit_future([&] { return std::pair{Clock::now(), completed}; }, priority);
+        auto finished = pool.submit_future([&] { return completed; });
+        const auto start = Clock::now();
+        resume.release();
+        const auto [dispatched, earlier] = controller.get();
+        if (finished.get() != backlog || earlier != (urgent ? 0 : backlog)) {
+            state.SkipWithError("Unexpected controller order or incomplete routine work");
+            return;
+        }
+        state.SetIterationTime(std::chrono::duration<double>(dispatched - start).count());
+    }
+}
+
 BENCHMARK(BM_ReuseWorkers)->Arg(1)->Arg(4)->UseRealTime();
 BENCHMARK(BM_WorkerFutures)->Arg(1)->Arg(4)->UseRealTime();
 BENCHMARK(BM_FreshThreads)->Arg(1)->Arg(4)->UseRealTime();
 BENCHMARK(BM_FullQueue)->UseRealTime();
+BENCHMARK(BM_ControllerStart)->ArgName("urgent")->Arg(0)->Arg(1)->Iterations(5000)->UseManualTime();
 
 } // namespace

@@ -1,14 +1,15 @@
 #pragma once
 
+#include <concepts>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <future>
 #include <mutex>
 #include <stdexcept>
 #include <stop_token>
-#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -17,8 +18,75 @@
 namespace nexus::runtime {
 
 class ThreadPool {
+    template <class F> static bool empty_callable(const F& fn) {
+        if constexpr (std::is_pointer_v<F> || requires {
+                          fn.operator bool();
+                          fn == nullptr;
+                      }) {
+            return !fn;
+        }
+        return false;
+    }
+
+    template <class F> static decltype(auto) invoke(F& fn, const std::stop_token& token) {
+        if constexpr (std::invocable<F&> && !std::same_as<F, Job>) {
+            return std::invoke(fn);
+        } else {
+            return std::invoke(fn, token);
+        }
+    }
+
   public:
-    using Job = std::move_only_function<void()>;
+    enum class Priority : std::uint8_t { routine, urgent };
+    enum class StopMode : std::uint8_t { drain, cancel_pending, cooperative };
+
+    struct TaskCancelled : std::exception {
+        const char* what() const noexcept override {
+            return "ThreadPool task cancelled before execution";
+        }
+    };
+
+    class Job {
+      public:
+        Job() = default;
+        Job(std::nullptr_t) {}
+
+        template <class F>
+            requires(!std::same_as<std::remove_cvref_t<F>, Job> &&
+                     (std::invocable<std::decay_t<F>&> ||
+                      std::invocable<std::decay_t<F>&, const std::stop_token&>))
+        Job(F&& fn) {
+            if (!empty_callable(fn)) {
+                action_ = [work = std::forward<F>(fn)](const std::stop_token* token) mutable {
+                    if (token) {
+                        invoke(work, *token);
+                    }
+                };
+            }
+        }
+
+        explicit operator bool() const noexcept {
+            return static_cast<bool>(action_);
+        }
+        bool operator==(std::nullptr_t) const noexcept {
+            return !action_;
+        }
+        void swap(Job& other) noexcept {
+            action_.swap(other.action_);
+        }
+        void operator()(const std::stop_token& token = {}) {
+            action_(&token);
+        }
+
+      private:
+        friend class ThreadPool;
+        // A null token cancels a queued job. Only a packaged task has a result to deliver.
+        void cancel() {
+            action_(nullptr);
+        }
+        std::move_only_function<void(const std::stop_token*)> action_;
+    };
+
     using Worker = std::function<void(const std::stop_token&)>;
     using WorkerFactory = std::function<std::jthread(Worker)>;
 
@@ -27,9 +95,22 @@ class ThreadPool {
         std::future<Result> future;
     };
 
+    class Ticket {
+        friend class ThreadPool;
+        std::size_t index_{};
+        std::uint64_t id_{};
+        Priority priority_{};
+    };
+
+    template <class Result> struct Submission {
+        Ticket ticket;
+        std::future<Result> future;
+    };
+
     struct Config {
         std::size_t worker_count{};
         std::size_t queue_capacity = 1024;
+        std::size_t urgent_burst = 3;
     };
 
     enum class SubmitResult : std::uint8_t { accepted, full, stopped, empty_job };
@@ -52,73 +133,114 @@ class ThreadPool {
     ThreadPool& operator=(ThreadPool&&) = delete;
 
     // Only acceptance takes ownership. Keep a named Job to retry after rejection.
-    [[nodiscard]] SubmitResult try_submit(Job& job);
-    [[nodiscard]] SubmitResult try_submit(Job&& job) {
-        return try_submit(job);
+    [[nodiscard]] SubmitResult try_submit(Job& job, Priority priority = Priority::routine) {
+        return enqueue(job, priority, false);
+    }
+    [[nodiscard]] SubmitResult try_submit(Job&& job, Priority priority = Priority::routine) {
+        return try_submit(job, priority);
     }
     // Wait for space or shutdown. A worker of this pool never waits on its own queue.
-    [[nodiscard]] SubmitResult wait_submit(Job& job);
-    [[nodiscard]] SubmitResult wait_submit(Job&& job) {
-        return wait_submit(job);
+    [[nodiscard]] SubmitResult wait_submit(Job& job, Priority priority = Priority::routine) {
+        return enqueue(job, priority, true);
+    }
+    [[nodiscard]] SubmitResult wait_submit(Job&& job, Priority priority = Priority::routine) {
+        return wait_submit(job, priority);
     }
     // Boolean convenience for existing callers. Never waits for queue capacity.
-    [[nodiscard]] bool submit(Job& job) {
-        return try_submit(job) == SubmitResult::accepted;
+    [[nodiscard]] bool submit(Job& job, Priority priority = Priority::routine) {
+        return try_submit(job, priority) == SubmitResult::accepted;
     }
-    [[nodiscard]] bool submit(Job&& job) {
-        return submit(job);
+    [[nodiscard]] bool submit(Job&& job, Priority priority = Priority::routine) {
+        return submit(job, priority);
     }
     [[nodiscard]] QueueStats queue_stats() const;
 
     // Prepare once when the caller wants to keep the job and future across retries.
     template <class Callable> [[nodiscard]] static auto make_task(Callable&& callable) {
-        using Result = std::invoke_result_t<std::decay_t<Callable>&>;
-        if constexpr (std::is_pointer_v<std::remove_cvref_t<Callable>> || requires {
-                          callable.operator bool();
-                          callable == nullptr;
-                      }) {
-            if (!callable) {
-                throw std::invalid_argument("ThreadPool needs a nonempty callable");
-            }
+        if (empty_callable(callable)) {
+            throw std::invalid_argument("ThreadPool needs a nonempty callable");
         }
-        std::packaged_task<Result()> task(std::forward<Callable>(callable));
+        struct Work {
+            std::decay_t<Callable> fn;
+            decltype(auto) operator()(const std::stop_token* token) {
+                if (!token) {
+                    throw TaskCancelled{};
+                }
+                return invoke(fn, *token);
+            }
+        };
+        using Result = std::invoke_result_t<Work&, const std::stop_token*>;
+        std::packaged_task<Result(const std::stop_token*)> task(
+            Work{std::forward<Callable>(callable)});
         auto future = task.get_future();
-        return Task<Result>{Job{std::move(task)}, std::move(future)};
+        Job job;
+        job.action_ = std::move(task);
+        return Task<Result>{std::move(job), std::move(future)};
     }
 
     // Submission errors are synchronous. Only the future receives a task exception.
-    template <class Callable> [[nodiscard]] auto submit_future(Callable&& callable) {
+    template <class Callable>
+    [[nodiscard]] auto submit_future(Callable&& callable, Priority priority = Priority::routine) {
         auto task = make_task(std::forward<Callable>(callable));
-        const auto status = try_submit(task.job);
-        if (status != SubmitResult::accepted) {
-            const auto error = status == SubmitResult::full
-                                   ? std::errc::resource_unavailable_try_again
-                                   : std::errc::operation_canceled;
-            throw std::system_error(std::make_error_code(error), "ThreadPool rejected task");
-        }
+        submit_or_throw(task.job, priority);
         return std::move(task.future);
     }
 
-    // Reject new submissions, drain accepted jobs and join. Call from outside this pool.
-    void stop();
+    template <class Callable>
+    [[nodiscard]] auto submit_cancellable(Callable&& callable,
+                                          Priority priority = Priority::routine) {
+        auto task = make_task(std::forward<Callable>(callable));
+        Ticket ticket;
+        submit_or_throw(task.job, priority, &ticket);
+        return Submission{ticket, std::move(task.future)};
+    }
+
+    // Only a still-queued task can be cancelled. Success makes its future ready.
+    [[nodiscard]] bool cancel(const Ticket& ticket);
+    // Drain runs queued work. Both other modes cancel it. Cooperative also signals
+    // running jobs via their stop tokens. The first call chooses the mode and all join.
+    void stop(StopMode mode = StopMode::drain);
 
   private:
+    struct Slot {
+        Job job;
+        Slot* next{};
+        Slot* prev{};
+        std::uint64_t id{};
+    };
+    struct Queue {
+        Slot* head{};
+        Slot* tail{};
+        void push(Slot& slot);
+        void remove(Slot& slot);
+    };
+
     static std::jthread launch_worker(Worker worker);
-    [[nodiscard]] SubmitResult enqueue(Job& job, bool wait_for_space);
+    [[nodiscard]] SubmitResult enqueue(Job& job, Priority priority, bool wait_for_space,
+                                       Ticket* ticket = nullptr);
+    void submit_or_throw(Job& job, Priority priority, Ticket* ticket = nullptr);
+    Queue& queue(Priority priority);
+    Queue& next_queue();
+    void take(Queue& queue, Slot& slot, Job& job);
     void run(const std::stop_token& token);
-    void close_and_join();
+    void close_and_join(StopMode mode);
 
     mutable std::mutex mutex_;
     std::condition_variable_any ready_;
     std::condition_variable space_;
-    // The live FIFO starts at head_ and wraps around the preallocated slots.
-    std::vector<Job> jobs_;
-    std::size_t head_ = 0;
+    // Slots stay at fixed addresses and belong to exactly one of these lists.
+    std::vector<Slot> slots_;
+    Queue free_;
+    Queue routine_;
+    Queue urgent_;
+    const std::size_t urgent_burst_;
+    std::size_t consecutive_urgent_ = 0;
     std::size_t depth_ = 0;
     std::size_t peak_depth_ = 0;
     std::size_t waiting_producers_ = 0;
     std::uint64_t rejected_ = 0;
     bool accepting_ = true;
+    std::stop_source task_stop_;
     std::once_flag stopped_;
     // Destroy first on partial startup so the queue and condition variable outlive every join.
     std::vector<std::jthread> workers_;

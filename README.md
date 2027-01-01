@@ -93,6 +93,11 @@ Use `submit_future(callable)` when the caller needs a return value or an
 exception. The [future example](docs/thread-pool.md#collect-a-result-or-exception)
 shows how to check readiness, collect a result and retry a rejected task.
 
+Pass `ThreadPool::Priority::urgent` as the second argument to prioritize a
+job. By default, workers take at most three urgent jobs in a row while
+routine work waits. See [priority and cancellation](docs/thread-pool.md#priority-and-cancellation)
+for per-task tickets, stop tokens and shutdown options.
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -125,7 +130,9 @@ startup failure, worker reuse, exactly-once execution and shutdown. The
 [queue tests](tests/runtime/bounded_queue_test.cpp) cover capacity, job
 ownership, competing producers and wakeups. The
 [future tests](tests/runtime/task_future_test.cpp) cover timeouts, exception
-delivery, move-only values, void completion and retries.
+delivery, move-only values, void completion and retries. The
+[priority tests](tests/runtime/priority_test.cpp) check FIFO order, routine
+progress, cancellation races and shutdown with a full queue.
 CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
@@ -156,7 +163,8 @@ and `malloc`/`free`.
 
 The [worker benchmark](benchmarks/thread_pool_benchmark.cpp) compares
 reusing a pool with creating and joining a new thread for each job. It also
-measures the cost of collecting [task results](docs/thread-pool.md#cost-of-collecting-results).
+measures the cost of collecting [task results](docs/thread-pool.md#cost-of-collecting-results)
+and [controller start time](docs/thread-pool.md#controller-start-time) with a routine backlog.
 
 CTest runs only correctness tests. Timings have no pass/fail threshold.
 See the [recorded test output and sample timing run](docs/test-and-benchmark-results.md).
