@@ -1,0 +1,30 @@
+# Local build directories and CMake/Ninja output
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/CMakeFiles/
+/CMakeCache.txt
+/CMakeUserPresets.json
+/cmake_install.cmake
+/compile_commands.json
+/build.ninja
+/.ninja_deps
+/.ninja_log
+*.o
+*.a
+*.so
+
+# Runtime logs
+/logs/
+*.log
+*.log.*
+
+# Editor caches and temporary files
+/.cache/
+/.vscode/ipch/
+/.vscode/*.db*
+/.idea/
+*.swp
+*.swo
+*~
