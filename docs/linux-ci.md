@@ -10,7 +10,7 @@ siblings running so reviewers can see every result.
 Run these commands from the repository root in Bash with GCC 13, Clang tools
 18, CMake, Ninja and Git available. The Git file list excludes downloaded
 dependencies. The first configure downloads the pinned test and benchmark
-archives to generate compiler commands for all four project source files.
+archives to generate compiler commands for the project source files.
 
 ```bash
 set -o pipefail
@@ -75,4 +75,4 @@ test name and the result after restoring the files.
 
 The two tool pipelines returned 123 through `xargs`. The restored branch
 passed `actionlint` 1.7.9 and all six checks. The temporary probes were
-removed. The permanent suite currently exercises the version lookup.
+removed. The suite at that point exercised the version lookup.
