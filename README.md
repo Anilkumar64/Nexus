@@ -66,6 +66,11 @@ explicitly, for example with `CXX=g++ cmake --preset debug`, then run
 owns raw storage with a requested byte alignment. See the
 [ownership example, error rules and measurements](docs/aligned-buffer.md).
 
+For equal-sized packet buffers, give each worker its own
+[`FixedBufferPool`](include/nexus/memory/fixed_buffer_pool.hpp). It preallocates
+the slots and returns `nullptr` when all are in use. See the
+[free list example and burst measurements](docs/fixed-buffer-pool.md).
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -86,9 +91,11 @@ The `tests` preset inherits Debug and builds `nexus-tests` with GoogleTest
 1.17.0. The [smoke test](tests/version_test.cpp) uses `EXPECT_STREQ` to
 compare the characters returned by `nexus::version()` with the version in
 `project()`. The [buffer tests](tests/memory/aligned_buffer_test.cpp) cover
-alignment, ownership and error handling. CMake registers each test with
-CTest. An assertion failure or an empty test list makes this CTest command
-return a nonzero exit code.
+alignment, ownership and error handling. The
+[pool tests](tests/memory/fixed_buffer_pool_test.cpp) cover exhaustion, reuse,
+invalid returns and allocation counts. CMake registers each test with CTest.
+An assertion failure or an empty test list makes this CTest command return
+a nonzero exit code.
 
 After editing C++ files, rebuild with `cmake --build --preset tests` before
 running `ctest --preset tests`. CTest runs the last compiled binary.
