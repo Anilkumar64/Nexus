@@ -1,7 +1,9 @@
 #include <nexus/memory/fixed_buffer_pool.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -40,14 +42,47 @@ FixedBufferPool::FixedBufferPool(Config config, std::pmr::memory_resource& resou
     std::iota(next_.begin(), next_.end(), std::size_t{1});
 }
 
+FixedBufferPool::~FixedBufferPool() {
+    if (available_ == capacity()) {
+        return;
+    }
+    const auto stats = snapshot();
+    // Keep each worker's shutdown report on a single line.
+    flockfile(stderr);
+    std::fprintf(stderr,
+                 "Nexus FixedBufferPool shutdown outstanding_blocks=%zu current_bytes=%zu "
+                 "unreturned_slots=",
+                 stats.outstanding_blocks, stats.current_bytes);
+    const char* separator = "";
+    for (std::size_t index = 0; index < capacity(); ++index) {
+        if (next_[index] == borrowed) {
+            std::fprintf(stderr, "%s%zu", separator, index);
+            separator = ",";
+        }
+    }
+    std::fputc('\n', stderr);
+    funlockfile(stderr);
+}
+
+AllocationStats FixedBufferPool::snapshot() const noexcept {
+    const auto outstanding = capacity() - available_;
+    return {.reserved_bytes = storage_.size(),
+            .current_bytes = outstanding * slot_size_,
+            .peak_bytes = peak_blocks_ * slot_size_,
+            .failed_requests = failed_requests_,
+            .outstanding_blocks = outstanding};
+}
+
 std::byte* FixedBufferPool::try_borrow() noexcept {
     if (head_ == capacity()) {
+        ++failed_requests_;
         return nullptr;
     }
     const auto index = head_;
     head_ = next_[index];
     next_[index] = borrowed;
     --available_;
+    peak_blocks_ = std::max(peak_blocks_, capacity() - available_);
     return storage_.data() + index * stride_;
 }
 

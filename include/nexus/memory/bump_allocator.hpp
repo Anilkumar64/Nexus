@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nexus/memory/aligned_buffer.hpp>
+#include <nexus/memory/allocation_stats.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -11,12 +12,19 @@ namespace nexus::memory {
 // Single-worker scratch storage. Destroy nontrivial objects before discarding
 // their bytes. Rewind, reset and destruction never run object destructors.
 class BumpAllocator {
+    // Only these values rewind. Peak bytes and failures span every batch.
+    struct LiveState {
+        std::size_t cursor = 0;
+        std::size_t bytes = 0;
+        std::size_t blocks = 0;
+    };
+
   public:
     // Tokens belong to one live allocator. Copies share the same single use.
     class Checkpoint {
         friend class BumpAllocator;
         const BumpAllocator* owner_ = nullptr;
-        std::size_t cursor_ = 0;
+        LiveState live_;
         std::uint64_t id_ = 0;
         std::uint64_t parent_ = 0;
     };
@@ -41,19 +49,22 @@ class BumpAllocator {
     // Invalidate all allocations and checkpoints while keeping the backing block.
     void reset() noexcept;
 
+    [[nodiscard]] AllocationStats snapshot() const noexcept;
     [[nodiscard]] std::size_t capacity() const noexcept {
         return storage_.size();
     }
     [[nodiscard]] std::size_t used() const noexcept {
-        return cursor_;
+        return live_.cursor;
     }
     [[nodiscard]] std::size_t remaining() const noexcept {
-        return capacity() - cursor_;
+        return capacity() - live_.cursor;
     }
 
   private:
     AlignedBuffer storage_;
-    std::size_t cursor_ = 0;
+    LiveState live_;
+    std::size_t peak_bytes_ = 0;
+    std::uint64_t failed_requests_ = 0;
     std::uint64_t last_id_ = 0;
     std::uint64_t top_id_ = 0;
 };

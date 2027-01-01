@@ -76,6 +76,11 @@ For temporary data that lasts one parser batch, give the worker a
 nested parsing step or reclaim the whole batch with `reset()`. See the
 [64-byte walkthrough and object lifetime rules](docs/bump-allocator.md).
 
+Call `pool.snapshot()` or `arena.snapshot()` on the owning worker to compare
+reserved space with live payload bytes, peak bytes, failed requests and
+outstanding blocks. See [reading memory diagnostics](docs/allocation-stats.md)
+for a worked example and the pool's shutdown report.
+
 ## Correctness tests and benchmarks
 
 Use **Terminal → Run Task** in VS Code or run the matching commands below.
@@ -98,9 +103,10 @@ compare the characters returned by `nexus::version()` with the version in
 `project()`. The [buffer tests](tests/memory/aligned_buffer_test.cpp) cover
 alignment, ownership and error handling. The
 [pool tests](tests/memory/fixed_buffer_pool_test.cpp) cover exhaustion, reuse,
-invalid returns and allocation counts. The
+invalid returns, allocation counts and shutdown diagnostics. The
 [scratch tests](tests/memory/bump_allocator_test.cpp) cover padding, exact
-capacity, failure, nested rewind and reset. CMake registers each test with CTest.
+capacity, failure, nested rewind and reset. Both suites check allocation
+snapshots. CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
 

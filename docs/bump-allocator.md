@@ -26,8 +26,13 @@ The [implementation](../src/memory/bump_allocator.cpp) calls `std::align`
 on a local copy of the next address and remaining space. This also handles
 alignments larger than 64. It updates the cursor only when the padding and
 payload both fit. Zero bytes, a zero or non-power-of-two alignment, and
-insufficient space all return `nullptr` without changing the allocator.
+insufficient space all return `nullptr` and increment `failed_requests`.
+The cursor and live counts stay unchanged.
 The default alignment is `alignof(std::max_align_t)`.
+
+The [allocation snapshot](allocation-stats.md) reports 56 live bytes for
+the full block above. Rewind restores live bytes and block count along
+with the cursor. Reset clears all three.
 
 ## Keep the header and discard temporary fields
 
@@ -61,8 +66,8 @@ int main() {
 ```
 
 Checkpoints form a stack. If you save A and then B, rewind B before A.
-Each token holds the cursor and its parent checkpoint's ID, so the worker
-provides the stack space by keeping the tokens. Two marks at the same
+Each token holds the cursor, live counts and its parent checkpoint's ID.
+The worker stores the stack by keeping the tokens. Two marks at the same
 offset have distinct IDs. Copies share one use. `rewind()` returns `false`
 and leaves the state unchanged for a default, foreign, out-of-order,
 consumed or reset token. A reset drops every mark. The 64-bit ID counter
@@ -88,11 +93,12 @@ it runs out of IDs.
 
 ## Verification and measurements
 
-The [seven allocator tests](../tests/memory/bump_allocator_test.cpp) cover
+The [allocator tests](../tests/memory/bump_allocator_test.cpp) cover
 the table above, failed requests, a 256-byte alignment, nested and invalid
 marks, zero capacity, construction failure and 128 batches on one block.
-All 21 project tests passed in Release and three times each in Debug,
-ASan/UBSan with leak detection and TSan. See the [sanitizer commands](linux-ci.md).
+When the arena was introduced, all 21 project tests passed in Release and
+three times each in Debug, ASan/UBSan with leak detection and TSan. See the
+[sanitizer commands](linux-ci.md) and [diagnostics results](allocation-stats.md).
 
 ```sh
 cmake --preset tests && cmake --build --preset tests
