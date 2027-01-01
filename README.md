@@ -83,9 +83,11 @@ for a worked example and the pool's shutdown report.
 ## Worker threads
 
 [`nexus::runtime::ThreadPool`](include/nexus/runtime/thread_pool.hpp) starts
-a fixed number of workers. They sleep when the queue is empty. `stop()`
-rejects new jobs, finishes accepted work and joins every worker. See the
-[numbered job example and shutdown walkthrough](docs/thread-pool.md).
+a fixed number of workers. They sleep when the queue is empty. The queue
+holds up to 1,024 waiting jobs by default. Use `try_submit(job)` to detect a
+full queue or `wait_submit(job)` to wait for space. A rejected job stays
+with the caller. `stop()` wakes waiting producers, drains accepted work and
+joins the workers. See the [three-slot example](docs/thread-pool.md#bounded-submission).
 
 ## Correctness tests and benchmarks
 
@@ -115,7 +117,9 @@ capacity, failure, nested rewind and reset. Both suites check allocation
 snapshots. The [packet batch tests](tests/packet_batch_test.cpp) verify
 that all four allocator benchmarks use the same live blocks and payload
 pattern. The [thread pool tests](tests/runtime/thread_pool_test.cpp) cover
-startup failure, worker reuse, exactly-once execution and shutdown.
+startup failure, worker reuse, exactly-once execution and shutdown. The
+[queue tests](tests/runtime/bounded_queue_test.cpp) cover capacity, job
+ownership, competing producers and wakeups.
 CMake registers each test with CTest.
 An assertion failure or an empty test list makes this CTest command return
 a nonzero exit code.
