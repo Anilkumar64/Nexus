@@ -80,6 +80,13 @@ reserved space with live payload bytes, peak bytes, failed requests and
 outstanding blocks. See [reading memory diagnostics](docs/allocation-stats.md)
 for a worked example and the pool's shutdown report.
 
+## Logging
+
+[`Logger::make_record`](include/nexus/logging/log_record.hpp) captures the
+timestamp, Linux thread ID, level, component and message on the calling
+thread. The default INFO threshold drops DEBUG and accepts INFO, WARNING,
+ERROR and CRITICAL. See the [text format and fixed-clock example](docs/log-records.md).
+
 ## Worker threads
 
 [`nexus::runtime::ThreadPool`](include/nexus/runtime/thread_pool.hpp) starts

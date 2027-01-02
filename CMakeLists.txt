@@ -9,6 +9,7 @@ find_package(Threads REQUIRED)
 
 add_library(nexus_core STATIC
     src/version.cpp
+    src/logging/log_record.cpp
     src/memory/aligned_buffer.cpp
     src/memory/bump_allocator.cpp
     src/memory/fixed_buffer_pool.cpp
@@ -38,6 +39,7 @@ if(BUILD_TESTING)
 
     add_executable(nexus-tests
         tests/version_test.cpp
+        tests/logging/log_record_test.cpp
         tests/memory/aligned_buffer_test.cpp
         tests/memory/bump_allocator_test.cpp
         tests/memory/fixed_buffer_pool_test.cpp
@@ -70,6 +72,7 @@ if(NEXUS_BUILD_BENCHMARKS)
 
     add_executable(nexus-benchmarks
         benchmarks/version_benchmark.cpp
+        benchmarks/log_record_benchmark.cpp
         benchmarks/aligned_buffer_benchmark.cpp
         benchmarks/allocator_benchmark.cpp
         benchmarks/bump_allocator_benchmark.cpp
