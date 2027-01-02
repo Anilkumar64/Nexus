@@ -45,6 +45,7 @@ if(BUILD_TESTING)
         tests/resource_batch_test.cpp
         tests/runtime/bounded_queue_test.cpp
         tests/runtime/priority_test.cpp
+        tests/runtime/spsc_ring_test.cpp
         tests/runtime/task_future_test.cpp
         tests/runtime/thread_pool_test.cpp
         tests/runtime/worker_affinity_test.cpp
@@ -73,6 +74,7 @@ if(NEXUS_BUILD_BENCHMARKS)
         benchmarks/allocator_benchmark.cpp
         benchmarks/bump_allocator_benchmark.cpp
         benchmarks/fixed_buffer_pool_benchmark.cpp
+        benchmarks/spsc_ring_benchmark.cpp
         benchmarks/thread_pool_benchmark.cpp
     )
     target_link_libraries(nexus-benchmarks PRIVATE nexus_core benchmark::benchmark_main)
